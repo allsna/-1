@@ -29,7 +29,7 @@
   .word-wall.is-changing .wall-track { opacity: .65; filter: blur(1px); }
   @keyframes wall-drift { from { transform: translateX(-25%); } to { transform: translateX(-50%); } }
   .lyric-layer {
-    position: fixed; inset: 0; z-index: 3; display: grid; place-items: start;
+    position: fixed; inset: 0; z-index: 3; display: grid; place-items: center;
     padding: clamp(24px, 6vh, 84px) clamp(22px, 6vw, 104px); pointer-events: none;
     opacity: 0; visibility: hidden; transition: opacity .24s ease, visibility .24s ease;
     background: linear-gradient(180deg, rgba(0,0,0,.25), transparent 48%);
@@ -38,12 +38,8 @@
   .lyric-caption {
     max-width: min(94vw, 1400px); margin: 0; color: #fff;
     font: 950 clamp(2.1rem, 8.4vw, 8rem)/.91 Impact, "Arial Black", system-ui, sans-serif;
-    letter-spacing: -.065em; text-transform: uppercase; text-wrap: balance;
+    letter-spacing: normal; text-align: center; text-transform: uppercase; text-wrap: balance;
     text-shadow: 0 4px 28px rgba(0,0,0,.92), 0 1px 8px #000;
-  }
-  .lyric-caption.is-long {
-    max-width: min(86vw, 1100px);
-    font-size: clamp(1.65rem, 5.4vw, 5.2rem); line-height: .98;
   }
   .lyric-word {
     display: inline-block; margin-right: .2em; opacity: 0;
@@ -81,8 +77,7 @@
     .word-wall { inset: -5vh -28vw; transform: rotate(-5deg) scale(1.06); }
     .wall-track { font-size: clamp(3.2rem, 14vh, 10rem); }
     .lyric-layer { padding: max(28px, 7vh) 6vw 24px; }
-    .lyric-caption { max-width: 92vw; font-size: clamp(2rem, 9vw, 5rem); }
-    .lyric-caption.is-long { max-width: 90vw; font-size: clamp(1.35rem, 6vw, 3.1rem); }
+    .lyric-caption { max-width: 92vw; }
   }
 </style>
 </head>
@@ -515,7 +510,6 @@ requestAnimationFrame(frameLoop);
     if (cueIndex === activeCue) return;
     activeCue = cueIndex;
     lyricCaption.replaceChildren();
-    lyricCaption.classList.remove('is-long');
 
     if (cueIndex < 0) {
       lyricLayer.classList.remove('is-visible');
@@ -524,9 +518,8 @@ requestAnimationFrame(frameLoop);
 
     const cue = lyricCues[cueIndex];
     const words = cue.text.trim().split(/\s+/);
-    lyricCaption.classList.toggle('is-long', cue.text.length > 34 || words.length > 7);
     const totalLetters = Math.max(1, words.reduce((total, word) => total + word.length, 0));
-    const revealWindow = Math.min(1.35, (cue.end - cue.start) * .34);
+    const revealWindow = Math.max(.16, (cue.end - cue.start) * .82);
     let lettersBefore = 0;
     words.forEach(word => {
       const span = document.createElement('span');
