@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сакура · лирик-видео</title>
+<!--
+  CODE SAKURA, by Arpita Tech AI
+  One HTML file. Double-click to open it in Chrome / Edge / Firefox (needs internet once, to load three.js).
+  The tree grows in 4 stages: green skeleton -> wood -> pink blossoms -> falling petals.
+  Drag to rotate · scroll to zoom · R = replay · Space = pause
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, 'Segoe UI', sans-serif; }
+  canvas { display: block; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #hud { position: fixed; z-index: 2; left: 20px; top: 18px; color: #fff; pointer-events: none; }
+  #hud b { font-size: 22px; letter-spacing: -.3px; } #hud b span { color: #ff8fb8; }
+  #stages { margin-top: 8px; display: flex; gap: 14px; font: 12px ui-monospace, Consolas, monospace; color: #555a6b; }
+  #stages i { font-style: normal; } #stages i.on { color: #fff; } #stages i.done { color: #8bd99a; }
+  #view-mode { margin-top: 7px; color: rgba(255,235,243,.72); font: 11px ui-monospace, Consolas, monospace; letter-spacing: .04em; }
+  #hint { position: fixed; z-index: 2; bottom: 16px; width: 100%; text-align: center; color: #5d6070; font: 12px ui-monospace, Consolas, monospace; pointer-events: none; }
+  #lyric-layer { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; padding: 8vh 8vw; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .35s ease, visibility .35s ease; background: radial-gradient(ellipse at center, rgba(0,0,0,.3), transparent 70%); }
+  #lyric-layer.visible { opacity: 1; visibility: visible; }
+  #lyric-caption { max-width: min(92vw, 1300px); margin: 0; color: #fff9fb; font: 950 clamp(2rem, 7vw, 7rem)/.96 Impact, "Arial Black", system-ui, sans-serif; text-align: center; text-wrap: balance; text-transform: uppercase; text-shadow: 0 3px 22px rgba(0,0,0,.8), 0 0 42px rgba(236,133,169,.22); }
+  .lyric-word { display: inline-block; margin-right: .2em; opacity: 0; transform: translateY(.15em) scale(.97); animation: word-in .38s cubic-bezier(.18,.78,.22,1) forwards; }
+  @keyframes word-in { to { opacity: 1; transform: translateY(0) scale(1); } }
+  #start-screen { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.28); backdrop-filter: blur(2px); transition: opacity .5s ease, visibility .5s ease; }
+  #start-screen.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+  .start-card { display: grid; justify-items: center; gap: 16px; text-align: center; color: #fff7fa; }
+  .start-title { margin: 0; font: 500 clamp(1.5rem,4vw,2.5rem)/1.2 Georgia,serif; letter-spacing: .04em; }
+  .start-button { min-width: 175px; padding: 14px 28px; border: 1px solid rgba(255,255,255,.6); border-radius: 999px; color: #32151f; background: linear-gradient(135deg,#ffe4ec,#f5a3bd); box-shadow: 0 8px 34px rgba(241,124,160,.3); cursor: pointer; font: 650 1rem/1 system-ui,sans-serif; }
+  .start-hint { margin: 0; color: rgba(255,245,247,.76); font: .9rem/1.4 system-ui,sans-serif; }
+  #music-toggle { position: fixed; z-index: 6; top: 18px; right: 18px; width: 46px; height: 46px; display: none; place-items: center; border: 1px solid rgba(255,255,255,.35); border-radius: 50%; color: #fff; background: rgba(10,8,10,.48); backdrop-filter: blur(8px); cursor: pointer; font: 700 1rem/1 system-ui,sans-serif; }
+  #music-toggle.visible { display: grid; }
+  @media(max-width:520px) { #lyric-layer { padding: 8vh 5vw; } }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud"><b><span style="color:#8bff9e">Code</span> <span>Sakura</span></b>
+  <div id="stages"><i>Skeleton</i><i>Wood</i><i>Blossoms</i><i>Petals</i></div><div id="view-mode" aria-live="polite"></div></div>
+<div id="hint">drag to rotate · scroll to zoom · R replay · Space pause</div>
+<audio id="song" src="sakura-song.m4a" preload="auto"></audio>
+<div id="lyric-layer" aria-live="polite"><p id="lyric-caption"></p></div>
+<div id="start-screen"><div class="start-card"><p class="start-title">Сакура для тебя</p><button class="start-button" id="start-button" type="button">Слушать</button><p class="start-hint">Нажми, чтобы включить музыку и слова</p></div></div>
+<button id="music-toggle" type="button" aria-label="Пауза">Ⅱ</button>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------------------------------------------------------------- helpers --
+const GROWTH_END = 16;                              // growth plays once; the blossom phase runs forever
+const MOTION_WRAP = 2000 * Math.PI;                 // common seamless phase for all shader oscillators
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+const ss = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };   // smoothstep
+const rng = s => () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };   // seeded random
+const R = rng(1717);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// --------------------------------------------------------------- renderer --
+let W = innerWidth, H = innerHeight;
+const UPX = { value: (window.devicePixelRatio || 1) * H };   // used to size the blossom sprites
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(W, H);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene();
+function makeGardenFrame(colors, seed) {
+  const out = document.createElement('canvas'); out.width = 1024; out.height = 512;
+  const x = out.getContext('2d'), rand = rng(seed), sky = x.createLinearGradient(0, 0, 0, out.height);
+  colors.sky.forEach((color, i) => sky.addColorStop(i / (colors.sky.length - 1), color));
+  x.fillStyle = sky; x.fillRect(0, 0, out.width, out.height);
+  for (let i = 0; i < 13; i++) { const cx = rand() * 1150 - 60, cy = 75 + rand() * 210, rx = 85 + rand() * 175, ry = 24 + rand() * 48;
+    const cloud = x.createRadialGradient(cx, cy, 4, cx, cy, rx); cloud.addColorStop(0, colors.cloud); cloud.addColorStop(1, 'rgba(255,236,239,0)');
+    x.fillStyle = cloud; x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.fill(); }
+  const hills = [{ y: 350, color: colors.hills[0], amp: 24 }, { y: 390, color: colors.hills[1], amp: 33 }, { y: 425, color: colors.hills[2], amp: 28 }];
+  for (const h of hills) { x.beginPath(); x.moveTo(0, 512); x.lineTo(0, h.y);
+    for (let px = 0; px <= 1024; px += 128) x.quadraticCurveTo(px + 64, h.y - (rand() - .45) * h.amp, px + 128, h.y + (rand() - .5) * h.amp);
+    x.lineTo(1024, 512); x.closePath(); x.fillStyle = h.color; x.fill(); }
+  // A layered grove of small sakura silhouettes, softly blurred into the horizon.
+  for (let i = 0; i < 7; i++) {
+    const baseX = 18 + i * 166 + (rand() - .5) * 54, baseY = 408 + rand() * 37, height = 85 + rand() * 95, width = 112 + rand() * 92;
+    x.strokeStyle = colors.trunk; x.lineWidth = 7 + rand() * 8; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(baseX, 512); x.bezierCurveTo(baseX + 8, baseY + 40, baseX - 18, baseY + 5, baseX, baseY - height * .48);
+    x.moveTo(baseX, baseY - height * .4); x.quadraticCurveTo(baseX - width * .24, baseY - height * .62, baseX - width * .48, baseY - height * .79);
+    x.moveTo(baseX - 2, baseY - height * .56); x.quadraticCurveTo(baseX + width * .22, baseY - height * .7, baseX + width * .43, baseY - height * .92);
+    x.moveTo(baseX, baseY - height * .47); x.quadraticCurveTo(baseX + width * .1, baseY - height * .63, baseX + width * .36, baseY - height * .7); x.stroke();
+    for (let k = 0; k < 42; k++) { const cx = baseX + (rand() - .5) * width, cy = baseY - height * (.54 + rand() * .43), r = 13 + rand() * 25;
+      const blossom = x.createRadialGradient(cx - r * .2, cy - r * .25, 1, cx, cy, r);
+      blossom.addColorStop(0, colors.blossom); blossom.addColorStop(.55, colors.blossomMid); blossom.addColorStop(1, colors.blossomEdge);
+      x.fillStyle = blossom; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); }
+  }
+  return out;
+}
+const gardenFrames = [
+  makeGardenFrame({ sky:['#020207','#05040a','#0b0710','#140912'], cloud:'rgba(210,145,175,.12)', hills:['rgba(49,37,59,.20)','rgba(40,27,45,.28)','rgba(27,17,31,.40)'], trunk:'rgba(54,39,54,.58)', blossom:'rgba(255,221,235,.72)', blossomMid:'rgba(223,128,169,.48)', blossomEdge:'rgba(173,82,133,0)' }, 7101),
+  makeGardenFrame({ sky:['#020206','#07050c','#100814','#190b15'], cloud:'rgba(198,139,168,.12)', hills:['rgba(48,37,59,.20)','rgba(39,27,46,.29)','rgba(26,17,32,.42)'], trunk:'rgba(56,39,54,.6)', blossom:'rgba(255,226,238,.73)', blossomMid:'rgba(230,139,175,.47)', blossomEdge:'rgba(173,82,133,0)' }, 7102),
+  makeGardenFrame({ sky:['#010105','#05040a','#0b0711','#170a18'], cloud:'rgba(196,150,192,.1)', hills:['rgba(41,35,59,.22)','rgba(35,26,49,.31)','rgba(23,16,34,.43)'], trunk:'rgba(48,38,59,.62)', blossom:'rgba(255,224,241,.72)', blossomMid:'rgba(211,135,183,.48)', blossomEdge:'rgba(154,83,141,0)' }, 7103)
+];
+const skyCanvas = document.createElement('canvas'); skyCanvas.width = 1024; skyCanvas.height = 512;
+skyCanvas.getContext('2d').drawImage(gardenFrames[0], 0, 0);
+const skyTexture = new THREE.CanvasTexture(skyCanvas); skyTexture.colorSpace = THREE.SRGBColorSpace;
+scene.background = new THREE.Color(0xc3a9bc);
+scene.fog = new THREE.Fog(0x907b8d, 18, 40);
+const gardenBlendFrom = document.createElement('canvas'); gardenBlendFrom.width = 1024; gardenBlendFrom.height = 512;
+let gardenFrameIndex = 0, gardenFadeStart = 0, gardenFading = false;
+function updateGardenFrame(t) {
+  const bloomTime = Math.max(0, t - GROWTH_END);
+  const next = Math.floor(bloomTime / 30) % gardenFrames.length;
+  if (next !== gardenFrameIndex) {
+    gardenBlendFrom.getContext('2d').drawImage(skyCanvas, 0, 0);
+    gardenFrameIndex = next; gardenFadeStart = bloomTime; gardenFading = true;
+  }
+  if (!gardenFading) return;
+  const mix = clamp((bloomTime - gardenFadeStart) / 2.2, 0, 1), ctx = skyCanvas.getContext('2d');
+  ctx.clearRect(0, 0, 1024, 512); ctx.globalAlpha = 1 - mix; ctx.drawImage(gardenBlendFrom, 0, 0);
+  ctx.globalAlpha = mix; ctx.drawImage(gardenFrames[gardenFrameIndex], 0, 0); ctx.globalAlpha = 1;
+  skyTexture.needsUpdate = true;
+  if (mix >= 1) gardenFading = false;
+}
+const cam = new THREE.PerspectiveCamera(42, W / H, 0.05, 200);
+const gardenBackdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: skyTexture, side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+gardenBackdrop.renderOrder = -10000;
+cam.add(gardenBackdrop); scene.add(cam);
+function resizeGardenBackdrop() {
+  const distance = 60, viewHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  const height = Math.max(viewHeight, viewHeight * cam.aspect / 2) * 1.08;
+  gardenBackdrop.scale.set(height * 2, height, 1); gardenBackdrop.position.set(0, 0, -distance);
+}
+resizeGardenBackdrop();
+const hemi = new THREE.HemisphereLight(0xffe6f0, 0x1a1210, 0); scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff0e6, 0); key.position.set(6, 10, 5); scene.add(key);
+const rim = new THREE.DirectionalLight(0xff9cc6, 0); rim.position.set(-6, 5, -8); scene.add(rim);
+
+// ------------------------------------------------------------- grow the tree --
+// recursive branching; every point stores its distance along the branch path from the root (s)
+const tree = new THREE.Group(); scene.add(tree);
+const BR = [], TIPS = [];
+let SMAX = 0;
+function grow(p, d, len, rad, depth, s0) {
+  const steps = depth < 2 ? 10 : depth < 5 ? 6 : 3, pts = [p.clone()], ss_ = [s0];
+  let cur = p.clone(), dir = d.clone();
+  for (let i = 1; i <= steps; i++) {
+    const wig = depth < 2 ? .16 : .32;
+    dir.add(V((R() - .5) * wig, (R() - .5) * wig, (R() - .5) * wig));
+    if (depth < 2) dir.add(V(Math.sin(i * .8 + depth) * .17, .04, Math.cos(i * .6) * .1));   // bonsai twist
+    else if (depth < 6) dir.add(V(dir.x, 0, dir.z).normalize().multiplyScalar(.06)).add(V(0, .03, 0));   // spread outward
+    else dir.add(V(0, -.035, 0));                                                                   // twigs droop a little
+    dir.normalize();
+    cur = cur.clone().add(dir.clone().multiplyScalar(len / steps));
+    pts.push(cur); ss_.push(s0 + len * i / steps);
+  }
+  const s1 = s0 + len; SMAX = Math.max(SMAX, s1);
+  BR.push({ pts, ss: ss_, r0: rad, r1: rad * .68, depth });
+  if (depth >= 9 || rad < .006) { TIPS.push({ p: cur, s: s1, d: dir.clone(), depth }); return; }
+  const n = depth === 0 ? 3 : depth < 3 ? 3 : R() < .38 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    const axis = V(R() - .5, R() - .5, R() - .5).cross(dir).normalize();
+    const ang = (depth === 0 ? .55 : .42) + R() * .45;
+    const nd = dir.clone().applyAxisAngle(axis, ang).applyAxisAngle(dir, i * 2.1 + R());
+    if (depth < 4) nd.y = Math.max(nd.y, .12);
+    nd.normalize();
+    grow(cur, nd, len * (.7 + R() * .12), rad * (.6 + R() * .08), depth + 1, s1);
+  }
+  // a few small twigs sprouting along the way, for density
+  if (depth >= 4 && depth < 8 && R() < .7) {
+    const k = 1 + (R() * (pts.length - 2) | 0), nd = dir.clone().applyAxisAngle(V(R() - .5, R() - .5, R() - .5).normalize(), .9).normalize();
+    grow(pts[k], nd, len * .55, rad * .45, depth + 2, ss_[k]);
+  }
+}
+grow(V(0, .2, 0), V(.12, 1, .05).normalize(), 1.55, .34, 0, 0);
+const norm = s => s / SMAX;
+
+// ---------------------------------------------------------- shader helpers --
+// reveal along the branch path: aS (0..1) vs uniform front
+const U = { uGrow: { value: 0 }, uWood: { value: 0 }, uBloom: { value: 0 }, uTime: { value: 0 } };
+// SKELETON: every branch as glowing cyan lines
+{ const pos = [], aS = [], aD = [];
+  for (const b of BR) for (let i = 1; i < b.pts.length; i++) { const a = b.pts[i - 1], c = b.pts[i];
+    pos.push(a.x, a.y, a.z, c.x, c.y, c.z); aS.push(norm(b.ss[i - 1]), norm(b.ss[i])); aD.push(b.depth, b.depth); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(aS, 1)); g.setAttribute('aD', new THREE.Float32BufferAttribute(aD, 1));
+  const m = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float aS; attribute float aD; varying float vS; varying float vD; void main(){ vS=aS; vD=aD; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `uniform float uGrow; uniform float uWood; varying float vS; varying float vD;
+      void main(){ if(vS>uGrow) discard;
+        float front = smoothstep(.06,0.,uGrow-vS);                 // bright at the growing tips
+        vec3 cyan = vec3(.42,1.,.5)*(.45+1.2*front);
+        float wood = step(vS,uWood);                                // replaced by wood behind the wood front
+        vec3 bark = vec3(.16,.1,.08);
+        float a = mix(.4, 1., front) * (vD>6.?.6:.9);
+        gl_FragColor = vec4(mix(cyan, bark, wood), mix(a, vD>5.? .85 : 0., wood)); }` });
+  tree.add(new THREE.LineSegments(g, m)); }
+
+// tubes for the trunk and main limbs (wireframe first, bark later)
+function tube(b) {
+  const curve = new THREE.CatmullRomCurve3(b.pts), seg = b.pts.length * 3, rs = b.depth < 2 ? 10 : 7;
+  const g = new THREE.TubeGeometry(curve, seg, 1, rs, false);
+  const p = g.attributes.position, aS = new Float32Array(p.count), np = g.attributes.normal;
+  // taper radius and record path distance per ring
+  for (let i = 0; i <= seg; i++) { const u = i / seg, r = lerp(b.r0, b.r1, u), c = curve.getPointAt(u);
+    for (let j = 0; j <= rs; j++) { const k = i * (rs + 1) + j;
+      p.setXYZ(k, c.x + np.getX(k) * r, c.y + np.getY(k) * r, c.z + np.getZ(k) * r);
+      aS[k] = norm(lerp(b.ss[0], b.ss[b.ss.length - 1], u)); } }
+  g.setAttribute('aS', new THREE.BufferAttribute(aS, 1)); g.computeVertexNormals(); return g;
+}
+// bark texture
+const barkTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 256; const x = c.getContext('2d'), r = rng(3);
+  x.fillStyle = '#3b2a22'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 700; i++) { x.strokeStyle = `rgba(${r() < .5 ? '20,12,10' : '95,70,58'},${.25 + r() * .4})`; x.lineWidth = 1 + r() * 2.5;
+    const xx = r() * 256; x.beginPath(); x.moveTo(xx, r() * 256); x.lineTo(xx + (r() - .5) * 8, r() * 256); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const wireM = new THREE.ShaderMaterial({ uniforms: U, wireframe: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `attribute float aS; varying float vS; void main(){ vS=aS; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform float uGrow; uniform float uWood; varying float vS; void main(){ if(vS>uGrow || vS<uWood) discard; float f=smoothstep(.05,0.,uGrow-vS); gl_FragColor=vec4(vec3(.42,1.,.5)*(.45+.8*f),.13); }` });
+const barkM = new THREE.MeshStandardMaterial({ map: barkTex, color: 0xb59a8a, roughness: .9, metalness: 0 });
+barkM.onBeforeCompile = sh => { sh.uniforms.uWood = U.uWood;
+  sh.vertexShader = 'attribute float aS; varying float vS;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvS = aS;');
+  sh.fragmentShader = 'uniform float uWood; varying float vS;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\nif (vS > uWood) discard;'); };
+for (const b of BR) if (b.depth <= 5) {
+  const g = tube(b), bark = new THREE.Mesh(g, barkM); bark.userData.groveDepth = b.depth; tree.add(bark);
+  if (b.depth <= 2) { const wire = new THREE.Mesh(g, wireM); wire.userData.groveDepth = b.depth; tree.add(wire); }
+}
+
+// --------------------------------------------------------------- blossoms --
+const flowerTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.translate(32, 32);
+  for (let i = 0; i < 5; i++) { x.save(); x.rotate(i * Math.PI * 2 / 5); const g = x.createLinearGradient(0, 0, 0, -28); g.addColorStop(0, '#c8c8c8'); g.addColorStop(.45, '#f2f2f2'); g.addColorStop(1, '#ffffff');
+    x.fillStyle = g; x.beginPath(); x.moveTo(0, -2); x.bezierCurveTo(-13, -10, -11, -27, -3, -29); x.lineTo(0, -25); x.lineTo(3, -29); x.bezierCurveTo(11, -27, 13, -10, 0, -2); x.fill(); x.restore(); }
+  x.fillStyle = '#8a8a8a'; x.beginPath(); x.arc(0, 0, 4, 0, 7); x.fill();
+  x.fillStyle = '#ffe08a'; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; x.beginPath(); x.arc(Math.cos(a) * 7, Math.sin(a) * 7, 1.2, 0, 7); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const PINKS = ['#e8407e', '#ff4f8b', '#ff6f9f', '#ff8fb5', '#ffa6c4', '#ffbcd3', '#ffd2e1', '#ffe4ee', '#f26fa0', '#d9467f'].map(h => new THREE.Color(h));
+const BLOS = [];
+for (const tp of TIPS) { const n = tp.depth >= 8 ? 3 : 2; for (let i = 0; i < n; i++) BLOS.push([tp.p.x + (R() - .5) * .32, tp.p.y + (R() - .35) * .24, tp.p.z + (R() - .5) * .32, norm(tp.s), R()]); }
+for (const b of BR) if (b.depth >= 6) for (let i = 1; i < b.pts.length; i++) if (R() < .3) { const p = b.pts[i]; BLOS.push([p.x + (R() - .5) * .2, p.y + (R() - .5) * .16, p.z + (R() - .5) * .2, norm(b.ss[i]), R()]); }
+{ const g = new THREE.BufferGeometry(), pos = new Float32Array(BLOS.length * 3), aS = new Float32Array(BLOS.length), aR = new Float32Array(BLOS.length), aC = new Float32Array(BLOS.length * 3);
+  BLOS.forEach((b, i) => { pos[i * 3] = b[0]; pos[i * 3 + 1] = b[1]; pos[i * 3 + 2] = b[2]; aS[i] = b[3]; aR[i] = b[4];
+    // shade varies by branch cluster (smooth patches) plus a little per-flower jitter
+    const k = (Math.floor(b[0] * 1.6) * 7 + Math.floor(b[1] * 1.6) * 13 + Math.floor(b[2] * 1.6) * 5 + (R() < .35 ? (R() * 4 | 0) : 0)) % PINKS.length, c = PINKS[(k + PINKS.length) % PINKS.length];
+    aC[i * 3] = c.r; aC[i * 3 + 1] = c.g; aC[i * 3 + 2] = c.b; });
+  g.setAttribute('aC', new THREE.BufferAttribute(aC, 3));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(aS, 1)); g.setAttribute('aR', new THREE.BufferAttribute(aR, 1));
+  const m = new THREE.ShaderMaterial({ uniforms: { ...U, uTex: { value: flowerTex }, uPx: UPX }, transparent: true, depthWrite: false,
+    vertexShader: `attribute float aS; attribute float aR; attribute vec3 aC; varying vec3 vC; uniform float uBloom; uniform float uTime; uniform float uPx; varying float vA; varying float vR; varying float vRot;
+      void main(){ float open = smoothstep(aS*.75 + aR*.22, aS*.75 + aR*.22 + .08, uBloom); vA = open; vR = aR; vC = aC;
+        vec3 p = position + vec3(sin(uTime*1.3+aR*30.)*.025, 0., cos(uTime*1.1+aR*20.)*.025);
+        vec4 mv = modelViewMatrix*vec4(p,1.); gl_Position = projectionMatrix*mv;
+        gl_PointSize = min((.12 + aR*.07) * open * uPx * .55 / -mv.z, 26. * uPx / 596.); vRot = aR*6.283 + uTime*.2; }`,
+    fragmentShader: `uniform sampler2D uTex; varying float vA; varying float vR; varying float vRot; varying vec3 vC;
+      void main(){ if(vA<.01) discard; vec2 c = gl_PointCoord-.5; float s=sin(vRot), co=cos(vRot); c = mat2(co,-s,s,co)*c;
+        vec4 t = texture2D(uTex, c+.5); if(t.a<.05) discard;
+        vec3 col = t.rgb * vC * 1.05;                       // bright petals -> soft bloom glow
+        gl_FragColor = vec4(col, t.a*vA); }` });
+  tree.add(new THREE.Points(g, m)); }
+
+// Keep the grove on the far side of the opening view so it frames rather than hides the lead tree.
+const groveCenter = (.5 + GROWTH_END * .2 + Math.PI) % (Math.PI * 2);
+for (const [i, offset] of [-1.45, -.85, -.3, .3, .85, 1.45].entries()) {
+  const groveTree = new THREE.Group();
+  for (const part of tree.children) if (part.userData.groveDepth === undefined || part.userData.groveDepth <= 2) groveTree.add(part.clone());
+  const angle = groveCenter + offset, scale = i % 2 ? .32 : .37, radius = 7.2 + (i % 2) * .65;
+  groveTree.scale.setScalar(scale);
+  groveTree.position.set(Math.cos(angle) * radius, -.08, Math.sin(angle) * radius);
+  scene.add(groveTree);
+}
+
+// ---------------------------------------------------- falling petals (3D) --
+const petalTex = (() => { const c = document.createElement('canvas'); c.width = 32; c.height = 48; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 48, 0, 0); g.addColorStop(0, '#d8d8d8'); g.addColorStop(1, '#ffffff'); x.fillStyle = g;
+  x.beginPath(); x.moveTo(16, 46); x.bezierCurveTo(-4, 30, 2, 4, 12, 2); x.lineTo(16, 7); x.lineTo(20, 2); x.bezierCurveTo(30, 4, 36, 30, 16, 46); x.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const NP = 1400, petals = new THREE.InstancedMesh(new THREE.PlaneGeometry(.09, .13), new THREE.MeshBasicMaterial({ map: petalTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, color: 0xffffff }), NP);
+petals.frustumCulled = false; scene.add(petals);
+for (let i = 0; i < NP; i++) petals.setColorAt(i, PINKS[(R() * PINKS.length) | 0].clone().lerp(new THREE.Color(1, 1, 1), .25));
+const PD = [...Array(NP)].map(() => { const b = BLOS[(R() * BLOS.length) | 0]; return { x: b[0], y: b[1], z: b[2], o: R() * 6, sp: .35 + R() * .45, sw: .3 + R() * .5, ph: R() * 6.28, rx: R() * 3, ry: R() * 3 }; });
+const dummy = new THREE.Object3D();
+// petals settled on the ground
+const NG = 2600; { const g = new THREE.BufferGeometry(), p = new Float32Array(NG * 3), a = new Float32Array(NG);
+  for (let i = 0; i < NG; i++) { const r = Math.sqrt(R()) * 4.8, th = R() * 6.283; p[i * 3] = Math.cos(th) * r + .6; p[i * 3 + 1] = .03; p[i * 3 + 2] = Math.sin(th) * r; a[i] = R(); }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aR', new THREE.BufferAttribute(a, 1));
+  var groundPetals = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uT: { value: 0 }, uTex: { value: petalTex }, uPx: UPX }, transparent: true, depthWrite: false,
+    vertexShader: `attribute float aR; uniform float uT; uniform float uPx; varying float vA; varying float vK; void main(){ vA = step(aR, uT); vK = fract(aR*37.); vec4 mv=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*mv; gl_PointSize = .09*uPx*.55/-mv.z; }`,
+    fragmentShader: `uniform sampler2D uTex; varying float vA; varying float vK; void main(){ if(vA<.5) discard; vec4 t=texture2D(uTex, gl_PointCoord); if(t.a<.1) discard; vec3 pk = mix(vec3(1.,.42,.62), vec3(1.,.82,.9), vK); gl_FragColor=vec4(t.rgb*pk*.6, t.a*.85); }` }));
+  scene.add(groundPetals); }
+
+// --------------------------------------------------------- rocks + ground --
+const rocks = new THREE.Group(); scene.add(rocks);
+const rockM = new THREE.MeshStandardMaterial({ color: 0x55565c, roughness: .95, flatShading: true, transparent: true, opacity: 0 });
+const rockW = new THREE.MeshBasicMaterial({ color: 0x6dff8a, wireframe: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+for (let i = 0; i < 14; i++) { const a = R() * 6.283, r = .45 + R() * 1.4, s = .14 + R() * .3, g = new THREE.DodecahedronGeometry(s, 0);
+  g.scale(1, .55 + R() * .3, 1);
+  const m = new THREE.Mesh(g, rockM); m.position.set(Math.cos(a) * r, s * .25, Math.sin(a) * r); m.rotation.set(R() * 3, R() * 3, R() * 3); rocks.add(m);
+  const w = new THREE.Mesh(g, rockW); w.position.copy(m.position); w.rotation.copy(m.rotation); rocks.add(w); }
+const ground = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0x3b2935, roughness: 1, transparent: true, opacity: 0 }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const ring = new THREE.Mesh(new THREE.RingGeometry(2.0, 2.04, 96), new THREE.MeshBasicMaterial({ color: 0x6dff8a, transparent: true, opacity: 0, side: THREE.DoubleSide }));
+ring.rotation.x = -Math.PI / 2; ring.position.y = .02; scene.add(ring);
+// floating dust
+const NDU = 500; { const g = new THREE.BufferGeometry(), p = new Float32Array(NDU * 3); for (let i = 0; i < NDU; i++) { p[i * 3] = (R() - .5) * 24; p[i * 3 + 1] = R() * 12; p[i * 3 + 2] = (R() - .5) * 24; }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  var dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffd6e6, size: .035, transparent: true, opacity: .0, depthWrite: false })); scene.add(dust); }
+
+
+// ------------------------------------------------------------ post (glow) --
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, cam));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), .7, .5, .55); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+addEventListener('resize', () => {
+  W = innerWidth; H = innerHeight; cam.aspect = W / H; cam.updateProjectionMatrix();
+  resizeGardenBackdrop(); renderer.setSize(W, H); composer.setSize(W, H); UPX.value = renderer.getPixelRatio() * H;
+});
+
+// ------------------------------------------------------------- controls --
+const controls = new OrbitControls(cam, canvas);
+controls.enableDamping = true; controls.minDistance = 3; controls.maxDistance = 30; controls.target.set(0, 2.6, 0);
+let manual = false;                                  // the camera flies by itself until you drag
+controls.addEventListener('start', () => manual = true);
+const growthCamera = { theta: .5 + GROWTH_END * .2, radius: 8.8, height: 3.6, targetY: 2.65 };
+const cameraViews = [
+  growthCamera,
+  { theta: 5.27, radius: 9.0, height: 3.2, targetY: 2.65 },
+  { theta: .56, radius: 10.3, height: .45, targetY: 3.0 },
+  { theta: 2.13, radius: 5.8, height: 13.8, targetY: 2.3 }
+];
+const cameraRadii = cameraViews.map(view => view.radius), cameraHeights = cameraViews.map(view => view.height), cameraTargets = cameraViews.map(view => view.targetY);
+const cameraViewNames = ['спереди', 'сбоку', 'снизу', 'сверху'];
+let shownView = '';
+const cameraTarget = V(0, growthCamera.targetY, 0);
+function loopValue(values, phase) {
+  const n = values.length, x = ((phase % 1) + 1) % 1 * n, i = Math.floor(x), u = x - i;
+  const p0 = values[(i - 1 + n) % n], p1 = values[i], p2 = values[(i + 1) % n], p3 = values[(i + 2) % n];
+  return .5 * ((2 * p1) + (-p0 + p2) * u + (2*p0 - 5*p1 + 4*p2 - p3) * u*u + (-p0 + 3*p1 - 3*p2 + p3) * u*u*u);
+}
+function setAutomaticView(time) {
+  const bloomTime = Math.max(0, time - GROWTH_END), viewIndex = Math.floor(bloomTime / 30) % cameraViews.length;
+  const phase = (bloomTime % (30 * cameraViews.length)) / (30 * cameraViews.length);
+  const viewName = cameraViewNames[viewIndex];
+  if (viewName !== shownView) { document.getElementById('view-mode').textContent = `Камера: ${viewName}`; shownView = viewName; }
+  // Azimuth advances at a constant rate; the camera eases continuously through the same four viewpoints.
+  const theta = growthCamera.theta + phase * Math.PI * 2;
+  const radius = loopValue(cameraRadii, phase);
+  const height = loopValue(cameraHeights, phase);
+  cameraTarget.y = loopValue(cameraTargets, phase);
+  cam.position.set(Math.cos(theta) * radius, height, Math.sin(theta) * radius);
+  cam.lookAt(cameraTarget); controls.target.copy(cameraTarget);
+}
+
+// ------------------------------------------------------------- timeline --
+function setTime(t, motionTime = t, cameraTime = t) {
+  updateGardenFrame(t);
+  U.uTime.value = motionTime % MOTION_WRAP;
+  const growthTime = Math.min(t, GROWTH_END);
+  const grow_ = ss(.35, 5.0, growthTime), wood = ss(4.6, 7.8, growthTime), blo = ss(7.6, 11.6, growthTime);
+  U.uGrow.value = grow_ * 1.02; U.uWood.value = wood * 1.02; U.uBloom.value = blo * 1.12;
+  if (!manual && t < GROWTH_END) {   // preserve the original gentle camera move during growth
+    const th = .5 + growthTime * .2, rad = lerp(8.8, 10.0, ss(0, 8, growthTime)) - 1.2 * ss(12.6, GROWTH_END, growthTime) ** 1.3;
+    const hy = lerp(2.7, 3.6, ss(0, 9, growthTime));
+    cameraTarget.set(0, lerp(2.3, growthCamera.targetY, ss(.5, 6, growthTime)), 0);
+    cam.position.set(Math.cos(th) * rad, hy, Math.sin(th) * rad);
+    cam.lookAt(cameraTarget); controls.target.copy(cameraTarget);
+  } else if (!manual) setAutomaticView(cameraTime);
+  else controls.update();
+  hemi.intensity = lerp(.15, 1.1, wood); key.intensity = 2.2 * wood; rim.intensity = 1.6 * ss(7, 9, t);
+  rockW.opacity = ss(0, .6, t) * (1 - wood) * .7; rockM.opacity = wood; ground.material.opacity = wood * .9;
+  ring.material.opacity = ss(0, .8, t) * (1 - ss(4, 6, t)) * .6; ring.scale.setScalar(1 + growthTime * .08);
+  dust.material.opacity = ss(8, 10, t) * .5;
+  // falling petals
+  const petalTime = Math.max(0, motionTime - 10.2);
+  const windTime = petalTime % (20 * Math.PI);
+  const pa = ss(10.4, 11.6, growthTime);
+  PD.forEach((p, i) => {
+    // Compute bounded particle phases so long sessions never lose rotation precision.
+    const cycle = 5.2 + p.o * .35, age = ((petalTime % (cycle / p.sp)) * p.sp + p.o) % cycle;
+    const fall = age * .72, y = p.y + 1.15 - fall;
+    const wx = Math.sin(windTime * .9 + p.ph) * p.sw + Math.sin(age * .8 + p.ph) * .4;
+    const wz = Math.cos(windTime * .7 + p.ph) * p.sw * .6 + Math.cos(age * .65 + p.ph) * .25;
+    const rx = (petalTime * 2.1 * p.sp) % (Math.PI * 2), ry = (petalTime * 1.4) % (Math.PI * 2), rz = (petalTime * 1.7) % (Math.PI * 2);
+    dummy.position.set(p.x + wx, y, p.z + wz); dummy.rotation.set(p.rx + rx, p.ry + ry, rz + p.ph);
+    const fadeIn = ss(0, .28, age), fadeOut = 1 - ss(cycle - .42, cycle, age);
+    const vis = pa * fadeIn * fadeOut; dummy.scale.setScalar(vis); dummy.updateMatrix(); petals.setMatrixAt(i, dummy.matrix);
+  });
+  petals.instanceMatrix.needsUpdate = true;
+  groundPetals.material.uniforms.uT.value = .9;
+  bloom.strength = lerp(.85, .55, wood) + .1 * blo;
+  composer.render();
+  const st = t < 4.6 ? 0 : t < 7.6 ? 1 : t < 10.6 ? 2 : 3;
+  document.querySelectorAll('#stages i').forEach((el, i) => el.className = i < st ? 'done' : i === st ? 'on' : '');
+}
+
+// ------------------------------------------------------------------ play --
+let t = 0, motionTime = 0, cameraTime = 0, last = performance.now(), paused = false;
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { paused = !paused; e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') { t = 0; motionTime = 0; cameraTime = 0; manual = false; }
+});
+function frame(now) {
+  const dt = Math.min(.25, Math.max(0, (now - last) / 1000)); last = now;
+  if (!paused) { t += dt; motionTime += dt; cameraTime += dt; }
+  setTime(t, motionTime, cameraTime);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.seek = s => { t = Math.max(0, s); motionTime = t; cameraTime = t; };   // values above 16 stay in bloom
+</script>
+<script>
+(() => {
+  const audio = document.getElementById('song');
+  const layer = document.getElementById('lyric-layer');
+  const caption = document.getElementById('lyric-caption');
+  const startScreen = document.getElementById('start-screen');
+  const startButton = document.getElementById('start-button');
+  const toggle = document.getElementById('music-toggle');
+  // Synced lyric cues (seconds) for the supplied recording; text clears during its instrumental outro.
+  const cues = [
+    [1.31,'Е-е, эй · е-е · е-йо'],[8.79,'Детка, слушай'],
+    [10.56,'Ты заслуживаешь большего с собой рядом'],[12.99,'Познакомлю тебя с гэнгом и свожу на трап-дом'],[15.37,'Хочу людского счастья, горечь запиваю ядом'],[17.92,'Я не самый умный тип, но точно знаю одно'],
+    [20.83,'Нахуй твоего парня'],[21.87,'Turn up, baby, turn up, baby, е-е'],[25.86,'Нахуй твоего парня'],[26.84,'Turn up, baby, turn up, baby, я'],
+    [31.36,'What it gotta do?'],[32.81,'Ты моя Луна — я вою на Луну'],[35.47,'Если честно, я сегодня не засну'],[38.09,'Ведь ты нужна как сироп'],[41.27,'Это жёстко'],[42.55,'Я не понял, как так вышло?'],[44.94,'Я простой парень с блока'],[47.85,'Но рядом с тобой хочу вести себя мило'],
+    [50.20,'Ты заслуживаешь большего с собой рядом'],[52.88,'Познакомлю тебя с гэнгом и свожу на трап-дом'],[55.04,'Хочу людского счастья, горечь запиваю ядом'],[57.70,'Я не самый умный тип, но точно знаю одно'],
+    [60.53,'Нахуй твоего парня'],[61.69,'Turn up, baby, turn up, baby, е'],[65.62,'Нахуй твоего парня'],[66.66,'Turn up, baby, turn up, baby, я']
+  ];
+  let active = '';
+  function updateLyrics() {
+    const cueIndex = cues.findIndex(([start], i) => audio.currentTime >= start && audio.currentTime < (cues[i + 1]?.[0] ?? 68.24));
+    const text = cueIndex >= 0 ? cues[cueIndex][1] : '';
+    if (text === active) return;
+    active = text;
+    caption.replaceChildren();
+    if (!text) { layer.classList.remove('visible'); return; }
+    text.split(/\s+/).forEach((word, i) => {
+      const span = document.createElement('span'); span.className = 'lyric-word'; span.textContent = word;
+      span.style.animationDelay = `${Math.min(i * .055, .35)}s`; caption.appendChild(span);
+    });
+    layer.classList.add('visible');
+  }
+  function updateToggle() {
+    const playing = !audio.paused && !audio.ended;
+    toggle.textContent = playing ? 'Ⅱ' : (audio.ended ? '↺' : '▶');
+    toggle.setAttribute('aria-label', playing ? 'Пауза' : 'Продолжить');
+  }
+  startButton.addEventListener('click', async () => {
+    try {
+      await audio.play(); startScreen.classList.add('hidden'); toggle.classList.add('visible'); updateToggle();
+    } catch (error) { startButton.textContent = 'Не удалось включить — нажми ещё раз'; }
+  });
+  toggle.addEventListener('click', async () => {
+    if (audio.ended) audio.currentTime = 0;
+    if (audio.paused) { try { await audio.play(); } catch (error) {} } else audio.pause();
+    updateLyrics(); updateToggle();
+  });
+  audio.addEventListener('timeupdate', updateLyrics);
+  audio.addEventListener('seeked', updateLyrics);
+  audio.addEventListener('play', updateToggle);
+  audio.addEventListener('pause', updateToggle);
+  audio.addEventListener('ended', () => { updateLyrics(); updateToggle(); });
+})();
+</script>
+</body>
+</html>
